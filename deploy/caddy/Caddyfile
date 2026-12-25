@@ -1,0 +1,54 @@
+# HTTPS in front of brainy. start.sh fills in the variables from BRAINY_PUBLIC_URL.
+{
+	# Clients that connect to an IP address do not say which site they want.
+	default_sni {$SITE_HOST}
+}
+
+# A domain: an ordinary certificate, requested and renewed by Caddy.
+(certificate_domain) {
+}
+
+# An IP address: Let's Encrypt gives only short-lived certificates, renewed every few days.
+(certificate_ip) {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+}
+
+# A name that exists only on this machine or network: Caddy's own certificate authority.
+(certificate_internal) {
+	tls internal
+}
+
+https://{$SITE_HOST} {
+	import certificate_{$SITE_CERTIFICATE}
+
+	# Of brainy only the MCP endpoint is public, with the page that says where to sign in: the
+	# health checks stay inside.
+	@brainy path /mcp /.well-known/oauth-protected-resource/mcp
+	handle @brainy {
+		reverse_proxy {$UPSTREAM:brainy:8008}
+	}
+
+	# The login: its pages, and the addresses where assistants look for it. Two things stay
+	# inside. Its administration; and signing in with a device code, which cannot be turned off:
+	# no assistant needs it, and it would let a stranger get in with a link and one click of yours.
+	@login_inside path /auth/v1/admin /auth/v1/admin/* /auth/v1/device /auth/v1/device/* /auth/v1/oidc/device /auth/v1/oidc/device/*
+	handle @login_inside {
+		respond 404
+	}
+	@login path /auth/* /.well-known/oauth-authorization-server /.well-known/oauth-authorization-server/* /.well-known/openid-configuration /.well-known/openid-configuration/*
+	handle @login {
+		reverse_proxy {$LOGIN_UPSTREAM:login:8080} {
+			# The login blocks whoever tries many passwords. It believes this header first: were
+			# it left to the caller, they could avoid the block, or have someone else blocked.
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

@@ -1,0 +1,59 @@
+[build-system]
+requires = ["uv_build>=0.14,<0.15"]
+build-backend = "uv_build"
+
+[project]
+name = "brainy"
+version = "0.1.0.dev0"
+description = "A shared memory for AI assistants: an MCP server on PostgreSQL that you install yourself."
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "alembic>=1.13",
+    "httpx2>=2.18.1",
+    "mcp>=2.4,<3",
+    "psycopg[binary]>=3.2",
+    "pydantic-settings>=2.4",
+    "pyjwt[crypto]>=2.10.1",
+    "sqlalchemy[asyncio]>=2.1",
+    "starlette>=1.11,<2",
+    "uvicorn>=0.58,<1",
+]
+
+[project.scripts]
+brainy = "brainy.cli:main"
+
+[tool.uv.build-backend]
+module-name = "brainy"
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "ASYNC", "S", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+
+[tool.pyright]
+include = ["src", "tests"]
+typeCheckingMode = "strict"
+venvPath = "."
+venv = ".venv"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "--strict-markers"
+filterwarnings = ["error"]
+
+[dependency-groups]
+dev = [
+    "httpx2>=2.18.1",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "ruff>=0.17.8",
+]

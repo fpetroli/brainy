@@ -1,0 +1,24 @@
+# The database for the automatic tests: prepared like the real one, kept in memory, thrown away.
+#
+#     docker compose -f compose.test.yaml up -d --wait
+name: brainy-test
+
+services:
+  database:
+    image: pgvector/pgvector:1.0.0-pg19-trixie
+    environment:
+      POSTGRES_PASSWORD: test
+      BRAINY_DB_OWNER_PASSWORD: test
+      BRAINY_DB_PASSWORD: test
+      BRAINY_DB_LOGIN_PASSWORD: test
+    ports:
+      - "127.0.0.1:54329:5432"
+    tmpfs:
+      - /var/lib/postgresql
+    volumes:
+      - ./deploy/database/create-roles.sql:/docker-entrypoint-initdb.d/10-create-roles.sql:ro,z
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "brainy_app", "-d", "brainy"]
+      interval: 1s
+      timeout: 5s
+      retries: 60

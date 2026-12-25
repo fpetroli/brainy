@@ -1,0 +1,79 @@
+# The bundled login program, Rauthy (https://sebadob.github.io/rauthy/). Here are the choices
+# that hold for every installation; compose.yaml adds addresses and passwords.
+
+[access]
+# Assistants that run on a computer come back to a port they choose at that moment.
+rfc_8252_enable = true
+
+[bootstrap]
+# An account nobody uses: its password is random and its pages want a passkey. brainy manages
+# people with the key below, which can create and change accounts, set the rules for passwords
+# and sign people out. In clear, it reads:
+#   {"name": "brainy", "access": [
+#     {"group": "Users", "access_rights": ["read", "create", "update"]},
+#     {"group": "Secrets", "access_rights": ["update"]},
+#     {"group": "Sessions", "access_rights": ["delete"]}]}
+admin_email = "admin@localhost"
+api_key = "eyJuYW1lIjogImJyYWlueSIsICJhY2Nlc3MiOiBbeyJncm91cCI6ICJVc2VycyIsICJhY2Nlc3NfcmlnaHRzIjogWyJyZWFkIiwgImNyZWF0ZSIsICJ1cGRhdGUiXX0sIHsiZ3JvdXAiOiAiU2VjcmV0cyIsICJhY2Nlc3NfcmlnaHRzIjogWyJ1cGRhdGUiXX0sIHsiZ3JvdXAiOiAiU2Vzc2lvbnMiLCAiYWNjZXNzX3JpZ2h0cyI6IFsiZGVsZXRlIl19XX0="
+
+[cluster]
+node_id = 1
+nodes = ["1 localhost:8100 localhost:8200"]
+
+[consent]
+# Every new assistant asks the person before it gets an access. Without this, a link opened by
+# someone already signed in would be enough to give their brainy to a stranger's program.
+enable = true
+
+[database]
+hiqlite = false
+pg_user = "brainy_login"
+pg_db_name = "brainy_login"
+pg_max_conn = 5
+
+# Assistants introduce themselves in two ways: with a document that their maker publishes...
+[ephemeral_clients]
+enable = true
+allowed_flows = ["authorization_code", "refresh_token"]
+allowed_scopes = ["openid", "profile", "email"]
+default_scopes = ["openid"]
+# Claude and ChatGPT also name a way in that is not supported, and that they do not use here.
+ignore_unknown_auth_flows = true
+
+# ... or by registering on their own, the older way that some still use.
+[dynamic_clients]
+enable = true
+allowed_scopes = ["openid", "profile", "email"]
+default_scopes = ["openid"]
+# No waiting between one registration and the next: OpenCode makes two in a row, and gives up if
+# the second is refused. The ones never used are thrown away soon instead, and the others after
+# three months of silence. Being registered opens nothing: it takes a person who signs in.
+rate_limit_reg = "0s"
+cleanup_interval = "10m"
+cleanup_threshold = "30m"
+cleanup_inactive_threshold = "90d"
+
+[encryption]
+key_active = "brainy"
+
+[lifetimes]
+# An access lasts half an hour and renews itself. A person signs in again only after a month
+# without using brainy from that assistant.
+refresh_token_lifetime = "30d"
+
+[server]
+scheme = "http"
+# Whoever is in front: a proxy in the same Docker network or on this machine.
+trusted_proxies = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/32"]
+
+[webauthn]
+# People sign in with a password. These are mandatory, and stay as they are: passkeys need a
+# domain, and would stop working if it changed.
+rp_id = "localhost"
+rp_origin = "https://localhost:443"
+passkey_reg_type = "default"
+
+[user_values]
+# Of a person the login keeps only the e-mail address: their name is in brainy.
+given_name = "hidden"
+family_name = "hidden"

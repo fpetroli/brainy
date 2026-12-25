@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>brainy connection</title>
+<style>
+  html, body { margin: 0; background: transparent; }
+  body {
+    font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+    color: var(--color-text-primary, light-dark(#1f1e1d, #f5f4ef));
+    padding: 12px;
+  }
+  .panel {
+    border: 1px solid var(--color-border-tertiary, light-dark(#d9d7d0, #45443f));
+    border-radius: var(--border-radius-lg, 12px);
+    padding: 16px;
+  }
+  .state { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: #9a9891; flex: none; }
+  [data-state="ok"] .dot { background: #3f8f5b; }
+  [data-state="error"] .dot { background: #c2483f; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0 0 16px; }
+  dt { color: var(--color-text-secondary, light-dark(#6b6a64, #b3b1a9)); }
+  dd { margin: 0; overflow-wrap: anywhere; }
+  button {
+    font: inherit; color: inherit; background: transparent; cursor: pointer;
+    min-height: 44px; padding: 0 16px;
+    border: 1px solid var(--color-border-secondary, light-dark(#b8b6ae, #66645d));
+    border-radius: var(--border-radius-md, 8px);
+  }
+  button:disabled { opacity: .5; cursor: default; }
+</style>
+</head>
+<body>
+<main class="panel" id="panel" data-state="waiting">
+  <p class="state" role="status"><span class="dot"></span><span id="state">Waiting for brainy…</span></p>
+  <dl id="details"></dl>
+  <button id="check" type="button" disabled>Check again</button>
+</main>
+<!-- panel client -->
+<script type="module">
+  const { App, applyDocumentTheme, applyHostStyleVariables, applyHostFonts } = globalThis.PanelClient;
+  const $ = (id) => document.getElementById(id);
+  const app = new App({ name: "brainy connection status", version: "1" });
+  let checks = 0;
+
+  // Text from the service is always set as text, never as HTML.
+  function show(state, message, rows) {
+    $("panel").dataset.state = state;
+    $("state").textContent = message;
+    if (rows) {
+      $("details").replaceChildren(...rows.flatMap(([label, value]) => {
+        const dt = document.createElement("dt");
+        const dd = document.createElement("dd");
+        dt.textContent = label;
+        dd.textContent = value;
+        return [dt, dd];
+      }));
+    }
+    $("check").disabled = false;
+  }
+
+  function showResult(result) {
+    const status = result.structuredContent;
+    if (result.isError || !status) {
+      show("error", result.content?.[0]?.text ?? "brainy gave no answer.");
+      return;
+    }
+    show("ok", `Connected to brainy ${status.version}`, [
+      ["You are", status.person],
+      ["App", status.client ?? "not declared"],
+      ["Protocol", status.protocol ?? "not declared"],
+      ["Checked at", new Date(status.checked_at).toLocaleTimeString()],
+      ["Checks from this panel", String(checks)],
+    ]);
+  }
+
+  function applyHost(context) {
+    if (context?.theme) applyDocumentTheme(context.theme);
+    if (context?.styles?.variables) applyHostStyleVariables(context.styles.variables);
+    if (context?.styles?.css?.fonts) applyHostFonts(context.styles.css.fonts);
+  }
+
+  app.ontoolresult = showResult;
+  app.onhostcontextchanged = applyHost;
+
+  $("check").addEventListener("click", async () => {
+    $("check").disabled = true;
+    try {
+      const result = await app.callServerTool({ name: "refresh_connection_status", arguments: {} });
+      checks += 1;
+      showResult(result);
+    } catch (error) {
+      show("error", `The check failed: ${error.message}`);
+    }
+  });
+
+  await app.connect();
+  applyHost(app.getHostContext());
+</script>
+</body>
+</html>

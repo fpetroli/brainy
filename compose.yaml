@@ -1,0 +1,144 @@
+# brainy on one machine: `./setup.sh` writes the settings in .env, then `docker compose up -d`.
+#
+# COMPOSE_PROFILES (in .env) chooses the optional parts:
+#   database  the bundled PostgreSQL; leave it out to use a server of your own
+#   login     the bundled login program; leave it out to use one of your own
+#   caddy     HTTPS from the internet; leave it out on your own computer, or behind a proxy
+#             that is already there
+name: brainy
+
+services:
+  database:
+    image: pgvector/pgvector:1.0.0-pg19-trixie
+    profiles: [database]
+    environment:
+      POSTGRES_PASSWORD: ${BRAINY_DB_ADMIN_PASSWORD:-}
+      BRAINY_DB_OWNER_PASSWORD: ${BRAINY_DB_OWNER_PASSWORD:-}
+      BRAINY_DB_PASSWORD: ${BRAINY_DB_PASSWORD:-}
+      BRAINY_DB_LOGIN_PASSWORD: ${BRAINY_DB_LOGIN_PASSWORD:-}
+    volumes:
+      - database:/var/lib/postgresql
+      - ./deploy/database/create-roles.sql:/docker-entrypoint-initdb.d/10-create-roles.sql:ro,z
+    healthcheck:
+      # Over the network: while the server prepares itself it listens only on its socket.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "brainy_app", "-d", "brainy"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+    restart: unless-stopped
+
+  # Creates or updates the database, then exits. The only part that knows the owner's password.
+  migrate:
+    image: brainy
+    build: .
+    command: ["migrate"]
+    environment:
+      BRAINY_MIGRATION_DATABASE_URL: ${BRAINY_MIGRATION_DATABASE_URL:-postgresql://brainy_owner:${BRAINY_DB_OWNER_PASSWORD:-}@database/brainy}
+    depends_on:
+      database:
+        condition: service_healthy
+        required: false
+    restart: "no"
+
+  brainy:
+    image: brainy
+    build: .
+    environment:
+      BRAINY_PUBLIC_URL: ${BRAINY_PUBLIC_URL:?run ./setup.sh first, or copy .env.example to .env}
+      BRAINY_DATABASE_URL: &database_url ${BRAINY_DATABASE_URL:-postgresql://brainy_app:${BRAINY_DB_PASSWORD:-}@database/brainy}
+      BRAINY_LOGIN_ISSUER: &login_issuer ${BRAINY_LOGIN_ISSUER:-${BRAINY_LOGIN_SCHEME:-https}://${BRAINY_LOGIN_HOST:-}/auth/v1/}
+      BRAINY_LOGIN_INTERNAL_URL: &login_internal_url ${BRAINY_LOGIN_INTERNAL_URL-http://login:8080/auth/v1/}
+      BRAINY_LOG_LEVEL: ${BRAINY_LOG_LEVEL:-info}
+    ports:
+      # Reachable from this machine only: from outside, always through HTTPS.
+      - "127.0.0.1:${BRAINY_PORT:-8008}:8008"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # The administration commands: `docker compose run --rm admin person add ada@example.com`.
+  # Apart from the service, because they need a key that the service must not have.
+  admin:
+    image: brainy
+    build: .
+    profiles: [admin]
+    environment:
+      BRAINY_PUBLIC_URL: ${BRAINY_PUBLIC_URL:-}
+      BRAINY_DATABASE_URL: *database_url
+      BRAINY_LOGIN_ISSUER: *login_issuer
+      BRAINY_LOGIN_INTERNAL_URL: *login_internal_url
+      BRAINY_LOGIN_ADMIN_KEY: ${BRAINY_LOGIN_ADMIN_KEY:+brainy$$${BRAINY_LOGIN_ADMIN_KEY}}
+      BRAINY_LOG_LEVEL: warning
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      disable: true
+
+  # Where people sign in: accounts, passwords and the accesses given to their assistants. Its
+  # choices are in deploy/login/config.toml, what changes with the installation is here.
+  login:
+    image: ghcr.io/sebadob/rauthy:0.38.5
+    profiles: [login]
+    environment:
+      PUB_URL: ${BRAINY_LOGIN_HOST:-}
+      PROXY_MODE: ${BRAINY_LOGIN_BEHIND_PROXY:-true}
+      COOKIE_MODE: ${BRAINY_LOGIN_COOKIES:-host}
+      # The one service an access can be given for.
+      EPHEMERAL_CLIENTS_ALLOWED_RESOURCES: ${BRAINY_PUBLIC_URL:-}/mcp
+      DYN_CLIENT_ALLOWED_RESOURCES: ${BRAINY_PUBLIC_URL:-}/mcp
+      PG_HOST: ${BRAINY_LOGIN_DB_HOST:-database}
+      PG_PORT: ${BRAINY_LOGIN_DB_PORT:-5432}
+      PG_PASSWORD: ${BRAINY_DB_LOGIN_PASSWORD:-}
+      PG_TLS: ${BRAINY_LOGIN_DB_TLS:-prefer}
+      ENC_KEYS: brainy/${BRAINY_LOGIN_ENCRYPTION_KEY:-}
+      HQL_SECRET_RAFT: ${BRAINY_LOGIN_CLUSTER_SECRET:-}
+      HQL_SECRET_API: ${BRAINY_LOGIN_CLUSTER_SECRET:-}
+      BOOTSTRAP_ADMIN_PASSWORD_PLAIN: ${BRAINY_LOGIN_ADMIN_PASSWORD:-}
+      BOOTSTRAP_API_KEY_SECRET: ${BRAINY_LOGIN_ADMIN_KEY:-}
+    volumes:
+      - ./deploy/login/config.toml:/app/config.toml:ro,z
+    ports:
+      - "127.0.0.1:${BRAINY_LOGIN_PORT:-8009}:8080"
+    tmpfs:
+      # Only things that can be lost: everything else is in PostgreSQL.
+      - /app/data:uid=10001,gid=10001,mode=0700
+    depends_on:
+      database:
+        condition: service_healthy
+        required: false
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2.11
+    profiles: [caddy]
+    command: ["/bin/sh", "/etc/caddy/start.sh"]
+    environment:
+      BRAINY_PUBLIC_URL: ${BRAINY_PUBLIC_URL:-}
+    ports:
+      - "${BRAINY_HTTP_PORT:-80}:80"
+      - "${BRAINY_HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/caddy:/etc/caddy:ro,z
+      # The certificates: without this volume they would be requested again at every start.
+      - caddy:/data
+    depends_on:
+      brainy:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  database:
+  caddy:
